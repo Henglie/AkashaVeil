@@ -4,6 +4,7 @@
 #include <tlhelp32.h>
 #include <algorithm>
 #include <set>
+#include <map>
 
 namespace av {
 namespace {
@@ -12,6 +13,7 @@ thread_local UINT wake_message = 0;
 thread_local ULONGLONG last_wake = 0;
 thread_local std::atomic<std::uint64_t>* wake_counter = nullptr;
 thread_local std::atomic<DWORD>* wake_error = nullptr;
+thread_local std::map<HWINEVENTHOOK,WindowEventWatcher*> window_event_watchers;
 
 void notify_wake() {
     if (!wake_window || !wake_message) return;
@@ -30,6 +32,35 @@ void CALLBACK win_event(HWINEVENTHOOK, DWORD, HWND hwnd, LONG object, LONG child
     if (GetAncestor(hwnd, GA_ROOT) != hwnd) return;
     notify_wake();
 }
+}
+
+bool WindowEventWatcher::start(HWND notify,UINT message,DWORD& error) {
+    if (active()) { error=ERROR_SUCCESS; return true; }
+    if (!notify || !message) { error=ERROR_INVALID_PARAMETER; return false; }
+    notify_=notify; message_=message; pending_=false;
+    lifecycle_=SetWinEventHook(EVENT_OBJECT_CREATE,EVENT_OBJECT_SHOW,nullptr,event,0,0,
+        WINEVENT_OUTOFCONTEXT|WINEVENT_SKIPOWNPROCESS);
+    if (!lifecycle_) { error=GetLastError(); stop(); return false; }
+    window_event_watchers.emplace(lifecycle_,this);
+    names_=SetWinEventHook(EVENT_OBJECT_NAMECHANGE,EVENT_OBJECT_NAMECHANGE,nullptr,event,0,0,
+        WINEVENT_OUTOFCONTEXT|WINEVENT_SKIPOWNPROCESS);
+    if (!names_) { error=GetLastError(); stop(); return false; }
+    window_event_watchers.emplace(names_,this);
+    error=ERROR_SUCCESS; return true;
+}
+void WindowEventWatcher::stop() {
+    for (const auto hook : {lifecycle_,names_}) if (hook) {
+        UnhookWinEvent(hook); window_event_watchers.erase(hook);
+    }
+    lifecycle_=names_=nullptr; notify_=nullptr; message_=0; pending_=false;
+}
+void CALLBACK WindowEventWatcher::event(HWINEVENTHOOK hook,DWORD kind,HWND hwnd,LONG object,LONG child,DWORD,DWORD) {
+    if (object!=OBJID_WINDOW || child!=CHILDID_SELF || !hwnd || kind==EVENT_OBJECT_DESTROY) return;
+    if (GetAncestor(hwnd,GA_ROOT)!=hwnd) return;
+    const auto found=window_event_watchers.find(hook);
+    if (found==window_event_watchers.end()) return;
+    auto* self=found->second;
+    if (!self->pending_ && PostMessageW(self->notify_,self->message_,reinterpret_cast<WPARAM>(hwnd),kind)) self->pending_=true;
 }
 
 std::vector<ProcessObservation> enumerate_processes(unsigned budget, DWORD& error, unsigned* denied) {

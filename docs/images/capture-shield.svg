@@ -1,0 +1,46 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<svg xmlns="http://www.w3.org/2000/svg" width="100%" height="100%" role="img" aria-labelledby="title desc">
+  <title id="title">凌空罩 · 阻止使用捕获！</title>
+  <desc id="desc">AkashaVeil's nine-language capture shield. Grey-to-black diagonal, inverted lettering and blue shield.</desc>
+  <defs>
+    <linearGradient id="slate" x2="100%" y2="100%" color-interpolation="sRGB">
+      <stop stop-color="#414141"/><stop offset="1" stop-color="#080808"/>
+    </linearGradient>
+    <pattern id="snow" width="369" height="263" patternUnits="userSpaceOnUse">
+      <path d="M15 144h1v1h-1z M173 81h2v1h-2z M247 18h1v2h-1z M305 198h2v2h-2z M120 222h1v1h-1z M350 61h1v1h-1z M51 34h2v1h-2z M247 239h1v1h-1z M187 160h1v1h-1z M215 113h2v2h-2z M82 183h2v2h-2z M128 254h2v1h-2z M8 249h1v1h-1z" fill="white" opacity=".13"/>
+      <path d="M65 136h2v2h-2z M153 22h1v1h-1z M358 119h1v1h-1z M288 92h1v1h-1z M335 251h1v2h-1z M213 204h1v1h-1z M110 47h2v2h-2z M18 203h1v1h-1z M270 147h2v1h-2z" opacity=".23"/>
+    </pattern>
+    <g id="backdrop"><rect width="100%" height="100%" fill="url(#slate)"/><rect width="100%" height="100%" fill="url(#snow)"/></g>
+    <filter id="invert" color-interpolation-filters="sRGB">
+      <feComponentTransfer><feFuncR type="linear" slope="-1" intercept="1"/><feFuncG type="linear" slope="-1" intercept="1"/><feFuncB type="linear" slope="-1" intercept="1"/></feComponentTransfer>
+    </filter>
+    <filter id="letter-shadow" x="-10%" y="-10%" width="120%" height="130%"><feGaussianBlur stdDeviation="3"/></filter>
+    <filter id="icon-shadow" x="-30%" y="-30%" width="160%" height="180%">
+      <feDropShadow dx="0" dy="23" stdDeviation="18" flood-color="#000" flood-opacity=".74"/>
+    </filter>
+    <g id="lines" font-family="LXGW Neo ZhiSong Plus, LXGW ZhiSong, 霞鹜新致宋, Noto Serif CJK SC, SimSun, Yu Mincho, Batang, Times New Roman, serif" font-size="36">
+      <text x="96" y="205" lang="zh">凌空罩 · 阻止使用捕获！</text>
+      <text x="96" y="269" lang="en">AkashaVeil · Capture blocked!</text>
+      <text x="96" y="333" lang="ja">AkashaVeil · キャプチャーをブロック！</text>
+      <text x="96" y="397" lang="ko">AkashaVeil · 캡처를 차단했습니다!</text>
+      <text x="96" y="461" lang="ru">AkashaVeil · Захват заблокирован!</text>
+      <text x="96" y="525" lang="ar" direction="rtl" text-anchor="end">&#x2066;AkashaVeil&#x2069; · تم منع الالتقاط!</text>
+      <text x="96" y="589" lang="es">AkashaVeil · ¡Captura bloqueada!</text>
+      <text x="96" y="653" lang="fr">AkashaVeil · Capture bloquée !</text>
+      <text x="96" y="717" lang="tr">AkashaVeil · Ekran yakalama engellendi!</text>
+    </g>
+    <g id="ink-plate"><use href="#lines" fill="white"/></g>
+    <g id="shadow-plate"><use href="#lines" fill="#090909" opacity=".9" transform="translate(0 5)" filter="url(#letter-shadow)"/></g>
+    <g id="brand-plate">
+      <ellipse cx="384" cy="670" rx="176" ry="16" fill="#000" opacity=".38" filter="url(#letter-shadow)"/>
+      <image href="icon.png" x="127" y="192" width="514" height="514" filter="url(#icon-shadow)"/>
+    </g>
+    <mask id="ink" maskUnits="userSpaceOnUse" x="0" y="0" width="100%" height="100%" style="mask-type:alpha">
+      <svg width="50%" height="100%" viewBox="0 0 800 900" preserveAspectRatio="xMidYMid meet"><use href="#ink-plate"/></svg>
+    </mask>
+  </defs>
+  <use href="#backdrop"/>
+  <svg width="50%" height="100%" viewBox="0 0 800 900" preserveAspectRatio="xMidYMid meet"><use href="#shadow-plate"/></svg>
+  <g mask="url(#ink)"><use href="#backdrop" filter="url(#invert)"/></g>
+  <svg x="50%" width="50%" height="100%" viewBox="0 0 800 900" preserveAspectRatio="xMidYMid meet"><use href="#brand-plate"/></svg>
+</svg>

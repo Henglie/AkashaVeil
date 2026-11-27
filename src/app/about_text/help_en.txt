@@ -1,5 +1,9 @@
 AkashaVeil help (offline)
 
+0.1.3 Full-screen protection: check the option below filtered results and confirm the risk. Accessible ordinary processes for your user in this session are connected automatically. Local display remains usable; supported GDI / DXGI / WGC paths return the protection image. A slow target does not block other targets. Check status and a real capture. Uncheck or exit to restore future output. System components, protected processes, other APIs and hardware capture are not guaranteed.
+
+Auto-protect new windows: New ordinary top-level windows are protected without rules or a program list. Local windows remain usable. Turning this off stops new protection; restore protected windows separately. Saved rules and the program list are used for the optional existing-window pass. Settings stay local; Cancel preserves already applied changes.
+
 Advanced options have four groups: capture content, visible watermark, hidden watermark, output/preview. Enable visible and hidden additions independently, combine them, and choose their audience separately. Image tools open on extraction with automatic alignment; advanced parameters are collapsed.
 
 1. Quick start
@@ -58,7 +62,7 @@ Advanced options have four groups: capture content, visible watermark, hidden wa
 
 7. Preferences, tray, and taskbar
 - Automatic refresh: refresh at the selected interval, 100-60000 ms. No background polling runs when there is no automatic task.
-- Auto protection: matches saved rules and the program list for new windows. Notifications, startup handling of existing windows, and the readiness retry limit (0-60000 ms) are configurable.
+- Auto-protect new windows: New ordinary top-level windows are protected without rules or a program list. Local windows remain usable. Turning this off stops new protection; restore protected windows separately. Saved rules and the program list are used for the optional existing-window pass. Settings stay local; Cancel preserves already applied changes.
 - Tray: show the tray icon, close to tray, and hide this application's taskbar button (requires the tray). Only explicit Exit ends the process.
 - Randomization: randomize this window's title, the tray icon, or the tray tooltip, and persist the setting.
 - Target taskbar: use Settings > Hide target taskbar button or Restore target taskbar button on selected windows. The tool restores only the style bits it changed and does not overwrite unrelated bits.

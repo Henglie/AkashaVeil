@@ -26,6 +26,27 @@ struct WatchStats {
 
 std::vector<ProcessObservation> enumerate_processes(unsigned budget, DWORD& error, unsigned* denied = nullptr);
 
+// Window lifecycle notifications on the GUI message-loop thread. Does not
+// inject into applications or enumerate processes; the consumer coalesces
+// notifications and validates HWND/PID/birth before applying protection.
+class WindowEventWatcher {
+public:
+    WindowEventWatcher() = default;
+    ~WindowEventWatcher() { stop(); }
+    WindowEventWatcher(const WindowEventWatcher&) = delete;
+    WindowEventWatcher& operator=(const WindowEventWatcher&) = delete;
+    bool start(HWND notify,UINT message,DWORD& error);
+    void stop();
+    bool active() const { return lifecycle_!=nullptr; }
+    void acknowledge() { pending_=false; }
+private:
+    static void CALLBACK event(HWINEVENTHOOK,DWORD,HWND,LONG,LONG,DWORD,DWORD);
+    HWND notify_=nullptr;
+    UINT message_=0;
+    HWINEVENTHOOK lifecycle_=nullptr,names_=nullptr;
+    bool pending_=false;
+};
+
 // Event-driven process discovery with a bounded fallback sweep. The object is
 // inert until start(); stop() joins the thread, removes the WinEvent hook and
 // kills the timer, so an idle application has no watcher thread or polling.

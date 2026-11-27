@@ -69,7 +69,7 @@ foreach ($arch in @('x86', 'x64', 'arm64')) {
     $destination = Join-Path $payloads $arch
     & $cmake -E make_directory $destination
     if ($LASTEXITCODE -ne 0) { throw 'Payload directory failed.' }
-    & $cmake -E copy_if_different (Join-Path $helperBuild 'bin/AkashaVeilWorker.exe') (Join-Path $helperBuild "bin/AkashaVeilHook-$arch.dll") $destination
+    & $cmake -E copy_if_different (Join-Path $helperBuild 'bin/AkashaVeilWorker.exe') (Join-Path $helperBuild "bin/AkashaVeilHook-$arch.dll") (Join-Path $helperBuild 'bin/AkashaVeilCaptureWorker.exe') (Join-Path $helperBuild "bin/AkashaVeilCapture-$arch.dll") $destination
     if ($LASTEXITCODE -ne 0) { throw 'Payload staging failed.' }
 }
 $targets = if ($Architecture -eq 'all') { @('x86','x64','arm64') } else { @($Architecture) }

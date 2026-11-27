@@ -1,5 +1,9 @@
 Aide AkashaVeil (hors ligne)
 
+0.1.3 Protection plein écran : cochez l’option sous les résultats et confirmez le risque. Les processus ordinaires accessibles de votre utilisateur et session sont connectés automatiquement. L’affichage local reste utilisable ; les chemins GDI / DXGI / WGC pris en charge renvoient l’image de protection. Une cible lente ne bloque pas les autres. Vérifiez l’état et une capture réelle. Décochez ou quittez pour restaurer les captures suivantes. Les composants système, processus protégés, autres API et captures matérielles ne sont pas garantis.
+
+Protéger les nouvelles fenêtres: Les nouvelles fenêtres principales des applications ordinaires sont protégées sans règle ni liste de programmes. Elles restent utilisables localement. Désactiver arrête la protection des futures fenêtres ; restaurez séparément les fenêtres protégées. Les règles et la liste servent au traitement facultatif des fenêtres existantes. Les réglages restent locaux ; Annuler conserve les changements déjà appliqués.
+
 Options avancées : contenu capturé, filigrane visible, filigrane caché, sortie/aperçu. Les ajouts sont indépendants et combinables ; leur audience se choisit séparément. Les images s'ouvrent sur l'extraction avec alignement automatique et paramètres avancés repliés.
 
 1. Démarrage rapide
@@ -58,7 +62,7 @@ Options avancées : contenu capturé, filigrane visible, filigrane caché, sorti
 
 7. Préférences, zone de notification et barre des tâches
 - Actualisation automatique : actualise à l'intervalle choisi, 100-60000 ms. Aucune interrogation en arrière-plan sans tâche automatique.
-- Protection automatique : fait correspondre les règles enregistrées et la liste de programmes pour les nouvelles fenêtres. Notifications, traitement des fenêtres existantes au démarrage et limite de nouvelle tentative de disponibilité (0-60000 ms) sont configurables.
+- Protéger les nouvelles fenêtres: Les nouvelles fenêtres principales des applications ordinaires sont protégées sans règle ni liste de programmes. Elles restent utilisables localement. Désactiver arrête la protection des futures fenêtres ; restaurez séparément les fenêtres protégées. Les règles et la liste servent au traitement facultatif des fenêtres existantes. Les réglages restent locaux ; Annuler conserve les changements déjà appliqués.
 - Zone de notification : afficher l'icône, fermer vers la zone et masquer le bouton de barre des tâches de cette application (nécessite la zone). Seul Quitter termine le processus.
 - Randomisation : titre de cette fenêtre, icône ou infobulle de la zone, avec persistance.
 - Barre des tâches cible : utilisez Paramètres > Masquer le bouton de barre des tâches cible ou Restaurer le bouton de barre des tâches cible sur les fenêtres sélectionnées. L'outil ne restaure que les bits de style qu'il a modifiés et n'écrase pas les bits non liés.

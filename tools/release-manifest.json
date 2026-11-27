@@ -19,7 +19,7 @@
   ],
   "forbiddenSourcePaths": [
     "(?i)(^|/)(internal|tests|research|研究|资料|build|dist|output|local|授权|[.]git|[.]vs|[.]idea|[.]claude|[.]opencode|[.]workbuddy-ai)(/|$)",
-    "(?i)(^|/)(progress|agents|claude)[.]md$",
+    "(?i)(^|/)(progress|agents?|claude)[.]md$",
     "(?i)(^|/).*prompt.*[.](md|txt)$",
     "(?i)[.](exe|dll|pdb|obj|lib|ilk|log|tmp|ini|csv|user|pyc|pfx|pem|key)$",
     "(?i)(^|/)(license[.]bin|启动.*|多Agent协作[.]md)$"

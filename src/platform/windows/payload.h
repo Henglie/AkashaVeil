@@ -29,6 +29,8 @@ struct Payload {
 };
 
 bool prepare_payload(const std::wstring& architecture, bool need_worker, Payload& payload, DWORD& error);
+bool prepare_auto_payload(const std::wstring& architecture, Payload& payload, DWORD& error);
+bool prepare_capture_payload(const std::wstring& architecture, Payload& payload, DWORD& error);
 
 // Session lifecycle: names are stable inside one process and are regenerated
 // only through this function (used when the random-name policy changes).

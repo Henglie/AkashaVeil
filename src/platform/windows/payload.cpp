@@ -209,8 +209,8 @@ bool random_token(std::wstring& token) {
     return true;
 }
 
-bool session_name(const std::wstring& architecture, bool hook, bool randomize, std::wstring& name, DWORD& error) {
-    const std::wstring key = architecture + (hook ? L"|hook|" : L"|worker|") + (randomize ? L"random" : L"fixed");
+bool session_name(const std::wstring& architecture, bool hook, bool randomize, std::wstring& name, DWORD& error, bool capture=false) {
+    const std::wstring key = architecture + (capture?L"|capture|":L"|") + (hook ? L"hook|" : L"worker|") + (randomize ? L"random" : L"fixed");
     AcquireSRWLockExclusive(&session_lock);
     const auto found = session_paths.find(key);
     if (found != session_paths.end()) { name = found->second; ReleaseSRWLockExclusive(&session_lock); error = ERROR_SUCCESS; return true; }
@@ -220,7 +220,8 @@ bool session_name(const std::wstring& architecture, bool hook, bool randomize, s
         if (!random_token(token)) { ReleaseSRWLockExclusive(&session_lock); error = ERROR_NO_SYSTEM_RESOURCES; return false; }
         generated = L"av-" + architecture + L"-" + token + (hook ? L".dll" : L".exe");
     } else {
-        generated = hook ? L"AkashaVeilHook-" + architecture + L".dll" : L"AkashaVeilWorker.exe";
+        generated = capture ? (hook?L"AkashaVeilCapture-"+architecture+L".dll":L"AkashaVeilCaptureWorker.exe")
+            : (hook ? L"AkashaVeilHook-" + architecture + L".dll" : L"AkashaVeilWorker.exe");
     }
     session_paths.emplace(key, generated);
     ReleaseSRWLockExclusive(&session_lock);
@@ -371,6 +372,48 @@ bool prepare_payload(const std::wstring& architecture, bool need_worker, Payload
         record_session_file(payload.worker_path, architecture);
     }
     error = ERROR_SUCCESS;
+    return true;
+}
+
+bool prepare_auto_payload(const std::wstring& architecture, Payload& payload, DWORD& error) {
+    const auto index=architecture_index(architecture);
+    if (!index) { error=ERROR_BAD_EXE_FORMAT; return false; }
+    std::wstring base,token;
+    if (!cache_base(base,error)) return false;
+    base+=L"\\" AV_PAYLOAD_ID;
+    if (!directory(base,error)) return false;
+    base+=L"\\"+architecture;
+    if (!directory(base,error)) return false;
+    if (!random_token(token)) { error=ERROR_NO_SYSTEM_RESOURCES; return false; }
+    // Each watcher owns a different mapped image and shared configuration,
+    // including when the ordinary single-window helper uses fixed names.
+    const auto prefix=base+L"\\av-"+architecture+L"-"+token;
+    payload.directory=base; payload.hook_path=prefix+L".dll"; payload.worker_path=prefix+L".exe";
+    if (!materialize(200u+static_cast<UINT>(index),payload.hook_path,architecture_machine(architecture),payload.hook,error)
+        || !materialize(100u+static_cast<UINT>(index),payload.worker_path,architecture_machine(architecture),payload.worker,error)) return false;
+    record_session_file(payload.hook_path,architecture); record_session_file(payload.worker_path,architecture);
+    error=ERROR_SUCCESS; return true;
+}
+
+bool prepare_capture_payload(const std::wstring& architecture, Payload& payload, DWORD& error) {
+    const auto index=architecture_index(architecture);
+    if (!index) { error=ERROR_BAD_EXE_FORMAT; return false; }
+    std::wstring base;
+    if (!cache_base(base,error)) return false;
+    base+=L"\\" AV_PAYLOAD_ID;
+    if (!directory(base,error)) return false;
+    base+=L"\\"+architecture;
+    if (!directory(base,error)) return false;
+    const auto policy=payload_policy();
+    std::wstring worker_name,hook_name;
+    if (!session_name(architecture,false,policy.randomize_names,worker_name,error,true)
+        || !session_name(architecture,true,policy.randomize_names,hook_name,error,true)) return false;
+    payload.directory=base;
+    payload.worker_path=base+L"\\"+worker_name; payload.hook_path=base+L"\\"+hook_name;
+    if (!materialize(300u+static_cast<UINT>(index),payload.worker_path,architecture_machine(architecture),payload.worker,error)
+        || !materialize(400u+static_cast<UINT>(index),payload.hook_path,architecture_machine(architecture),payload.hook,error)) return false;
+    record_session_file(payload.worker_path,architecture); record_session_file(payload.hook_path,architecture);
+    error=ERROR_SUCCESS;
     return true;
 }
 

@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
 #include "app/layout.h"
+#include "app/protection_controls.h"
 #include <algorithm>
 #include <array>
 
@@ -16,8 +17,6 @@ constexpr int id_geometry = 108;
 constexpr int id_export_list = 109;
 constexpr int id_apply_rules = 110;
 constexpr int id_about = 201;
-constexpr int id_select_all = 211;
-constexpr int id_clear_selection = 212;
 constexpr int id_settings = 300;
 constexpr int id_action_group = 302;
 constexpr int id_profile_group = 303;
@@ -28,20 +27,18 @@ constexpr int id_selection_summary = 309;
 constexpr int id_batch_group = 310;
 constexpr int id_clear_filter = 311;
 
-bool is_pair(int id) {
-    return id == id_exclude_all || id == id_restore_all || id == id_select_all
-        || id == id_clear_selection || id == id_save || id == id_load
-        || id == id_settings || id == id_about;
-}
+constexpr std::pair<int,int> paired_rows[] = {{id_exclude_all,id_restore_all},
+    {select_all_id,clear_selection_id}, {id_save,id_load}, {id_settings,id_about}};
 
-int width_for(const std::vector<ButtonMetric>& buttons, int id, int fallback = 80) {
+int width_for(const std::vector<ButtonMetric>& buttons, int id) {
     for (const auto& button : buttons) if (button.id == id) return button.text_width;
-    return fallback;
+    return 0;
 }
 
 struct Cursor {
     MainLayout& layout;
-    int x, width, button_height, gap;
+    const std::vector<ButtonMetric>& metrics;
+    int x, width, button_height, gap, pair_padding;
     int index = 0;
     void add(int id, int left, int top, int w, int h) {
         if (index >= 64) return;
@@ -53,9 +50,13 @@ struct Cursor {
         y += button_height + gap;
     }
     void pair(int left, int right, int& y) {
-        const int half = (width - gap) / 2;
-        add(left, x, y, half, button_height);
-        add(right, x + half + gap, y, width - half - gap, button_height);
+        const int usable = width - gap;
+        const int lo = width_for(metrics,left) + pair_padding;
+        const int hi = usable - width_for(metrics,right) - pair_padding;
+        // Prefer equal buttons but allow unequal widths for unequal text.
+        const int split = std::clamp(usable / 2,lo,hi);
+        add(left, x, y, split, button_height);
+        add(right, x + split + gap, y, usable - split, button_height);
         y += button_height + gap;
     }
 };
@@ -84,12 +85,20 @@ MainLayout compute_main_layout(const MainLayoutSpec& spec) {
     layout.gap = scale_dip(6, spec.dpi);
     layout.button_height = scale_dip(26, spec.dpi);
     layout.side_width = scale_dip(154, spec.dpi);
+    const int pair_padding = scale_dip(12, spec.dpi);
+    const int side_padding = 2 * scale_dip(8, spec.dpi);
+    for (const auto [left,right] : paired_rows)
+        layout.side_width = std::max(layout.side_width,
+            width_for(spec.buttons,left) + width_for(spec.buttons,right) + 2 * pair_padding + layout.gap + side_padding);
     for (const auto& button : spec.buttons) {
         if (button.id == id_clear_filter) continue;
-        const int padded = button.text_width + scale_dip(is_pair(button.id) ? 14 : 30, spec.dpi);
-        layout.side_width = std::max(layout.side_width, is_pair(button.id)
-            ? 2 * padded + scale_dip(22, spec.dpi) : padded);
+        if (std::any_of(std::begin(paired_rows),std::end(paired_rows),[&](const auto& row) {
+            return row.first==button.id || row.second==button.id;
+        })) continue;
+        layout.side_width = std::max(layout.side_width,button.text_width + scale_dip(30,spec.dpi));
     }
+    layout.side_width = std::max({layout.side_width, spec.mode_label_width + 2*scale_dip(4,spec.dpi),
+        spec.batch_label_width + side_padding, spec.profile_label_width + side_padding});
     const int margin = layout.margin;
     const int side_x = spec.client_width - margin - layout.side_width;
     const int left_width = std::max(scale_dip(220, spec.dpi), side_x - 2 * margin);
@@ -106,8 +115,8 @@ MainLayout compute_main_layout(const MainLayoutSpec& spec) {
     layout.status = {margin, spec.client_height - scale_dip(21, spec.dpi),
         std::max(margin + 1, spec.client_width - margin), spec.client_height - scale_dip(3, spec.dpi)};
 
-    Cursor cursor{layout, side_x + scale_dip(8, spec.dpi), layout.side_width - scale_dip(16, spec.dpi),
-        layout.button_height, layout.gap};
+    Cursor cursor{layout, spec.buttons, side_x + side_padding/2, layout.side_width - side_padding,
+        layout.button_height, layout.gap, pair_padding};
     const int label_height = scale_dip(16, spec.dpi);
     const int section_top_gap = scale_dip(20, spec.dpi);
     const int section_gap = scale_dip(14, spec.dpi);
@@ -146,8 +155,10 @@ MainLayout compute_main_layout(const MainLayoutSpec& spec) {
         side_x + layout.side_width - scale_dip(4, spec.dpi), section_top - scale_dip(5, spec.dpi)};
     y = section_top + section_top_gap;
     cursor.pair(id_exclude_all, id_restore_all, y);
-    cursor.pair(id_select_all, id_clear_selection, y);
+    cursor.pair(select_all_id, clear_selection_id, y);
     cursor.single(id_refresh, y);
+    cursor.single(screen_shield_id, y);
+    cursor.single(auto_new_windows_id, y);
     const int batch_bottom = y - layout.gap + section_padding;
 
     // Profiles.

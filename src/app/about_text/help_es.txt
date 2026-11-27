@@ -1,5 +1,9 @@
 Ayuda de AkashaVeil (sin conexión)
 
+0.1.3 Protección de pantalla completa: marque la opción bajo los resultados y confirme el riesgo. Los procesos normales accesibles de su usuario y sesión se conectan automáticamente. La pantalla local sigue utilizable; las rutas GDI / DXGI / WGC compatibles devuelven la imagen de protección. Un destino lento no bloquea los demás. Compruebe el estado y una captura real. Desmarque o salga para restaurar futuras capturas. No se garantiza cubrir componentes del sistema, procesos protegidos, otras API ni captura por hardware.
+
+Proteger ventanas nuevas: Las ventanas superiores nuevas de aplicaciones normales se protegen sin reglas ni lista de programas. Siguen siendo utilizables localmente. Desactivar detiene la protección de ventanas futuras; restaure las protegidas por separado. Las reglas y la lista se usan en la pasada opcional sobre ventanas existentes. Los ajustes son locales; Cancelar conserva los cambios ya aplicados.
+
 Opciones avanzadas: contenido capturado, marca visible, marca oculta y salida/vista previa. Las marcas se activan de forma independiente y se combinan; el destino se elige aparte. Las herramientas de imagen abren la extracción con alineación automática y parámetros avanzados plegados.
 
 1. Inicio rápido
@@ -58,7 +62,7 @@ Opciones avanzadas: contenido capturado, marca visible, marca oculta y salida/vi
 
 7. Preferencias, bandeja y barra de tareas
 - Actualización automática: actualiza en el intervalo elegido, 100-60000 ms. No hay sondeo en segundo plano cuando no hay tareas automáticas.
-- Protección automática: hace coincidir reglas guardadas y la lista de programas para ventanas nuevas. Notificaciones, tratamiento de ventanas existentes al inicio y límite de reintentos de preparación (0-60000 ms) son configurables.
+- Proteger ventanas nuevas: Las ventanas superiores nuevas de aplicaciones normales se protegen sin reglas ni lista de programas. Siguen siendo utilizables localmente. Desactivar detiene la protección de ventanas futuras; restaure las protegidas por separado. Las reglas y la lista se usan en la pasada opcional sobre ventanas existentes. Los ajustes son locales; Cancelar conserva los cambios ya aplicados.
 - Bandeja: mostrar el icono, cerrar a la bandeja y ocultar el botón de la barra de tareas de esta aplicación (requiere bandeja). Solo Salir finaliza el proceso.
 - Aleatorización: título de esta ventana, icono de bandeja o tooltip de bandeja, con persistencia.
 - Barra de tareas de destino: use Ajustes > Ocultar botón de barra de tareas del destino o Restaurar botón de barra de tareas del destino en las ventanas seleccionadas. La herramienta restaura solo los bits de estilo que modificó y no sobrescribe bits ajenos.

@@ -1,6 +1,6 @@
 # 使用文档 · AkashaVeil
 
-[项目首页](../README.md) · [English overview](../README_EN.md) · [下载 v0.1.2](https://github.com/Henglie/AkashaVeil/releases/tag/v0.1.2)
+[项目首页](../README.md) · [English overview](../README_EN.md) · [下载与版本](../README.md#快速下载)
 
 | 文档 | 内容 |
 |---|---|
@@ -13,7 +13,7 @@
 | [贡献说明](../CONTRIBUTING.md) | 构建、代码风格、问题反馈与提交范围 |
 | [发布清单](../发布清单.md) | 发行包内容、校验方式与源码公开范围 |
 
-程序内按 **F1** 可打开九语离线帮助。本文档对应 **0.1.2**。升级时请保留自己的配置文件，并查看新版本说明。
+程序内按 **F1** 可打开九语离线帮助。本文档对应 **0.1.3**。升级时请保留自己的配置文件，并查看新版本说明。
 
 ## 先分清两个概念
 

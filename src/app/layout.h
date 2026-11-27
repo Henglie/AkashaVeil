@@ -6,6 +6,9 @@
 
 namespace av::ui {
 
+inline constexpr int select_all_id = 218;
+inline constexpr int clear_selection_id = 219;
+
 struct RectI {
     int left = 0, top = 0, right = 0, bottom = 0;
     int width() const { return right - left; }

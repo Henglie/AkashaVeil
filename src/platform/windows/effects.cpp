@@ -86,8 +86,9 @@ struct EffectLayers::State {
         hook=SetWinEventHook(EVENT_OBJECT_DESTROY,EVENT_OBJECT_LOCATIONCHANGE,nullptr,event,0,0,WINEVENT_OUTOFCONTEXT|WINEVENT_SKIPOWNPROCESS);
         return true;
     }
-    HWND layer() {
-        return CreateWindowExW(WS_EX_LAYERED|WS_EX_TRANSPARENT|WS_EX_TOOLWINDOW|WS_EX_NOACTIVATE,
+    HWND layer(HWND target) {
+        const auto topmost=GetWindowLongPtrW(target,GWL_EXSTYLE)&WS_EX_TOPMOST;
+        return CreateWindowExW(WS_EX_LAYERED|WS_EX_TRANSPARENT|WS_EX_TOOLWINDOW|WS_EX_NOACTIVATE|static_cast<DWORD>(topmost),
             L"Henglie.AkashaVeil.EffectLayer",L"",WS_POPUP,0,0,0,0,nullptr,nullptr,GetModuleHandleW(nullptr),nullptr);
     }
     static bool geometry(const Entry& e,RECT& r,unsigned& dpi) {
@@ -152,11 +153,21 @@ struct EffectLayers::State {
             if (e.above && !draw(e.above,e,r,dpi,false,error)) return false;
             e.width=w; e.height=h; e.dpi=dpi; e.second=second;
         }
+        const bool topmost=(GetWindowLongPtrW(target,GWL_EXSTYLE)&WS_EX_TOPMOST)!=0;
+        for (const auto layer:{e.behind,e.above}) if (layer && ((GetWindowLongPtrW(layer,GWL_EXSTYLE)&WS_EX_TOPMOST)!=0)!=topmost) {
+            ShowWindow(layer,SW_HIDE);
+            if (topmost && !SetWindowPos(layer,HWND_BOTTOM,0,0,0,0,
+                SWP_NOMOVE|SWP_NOSIZE|SWP_NOACTIVATE)) { error=GetLastError(); return false; }
+            if (!SetWindowPos(layer,topmost?HWND_TOPMOST:HWND_NOTOPMOST,0,0,0,0,
+                SWP_NOMOVE|SWP_NOSIZE|SWP_NOACTIVATE)) { error=GetLastError(); return false; }
+        }
         if (e.behind && !SetWindowPos(e.behind,target,r.left,r.top,w,h,SWP_NOACTIVATE|SWP_SHOWWINDOW)) { error=GetLastError(); return false; }
         if (e.above) {
             HWND previous=GetWindow(target,GW_HWNDPREV);
             while (previous && (previous==e.above || previous==e.behind)) previous=GetWindow(previous,GW_HWNDPREV);
-            if (!SetWindowPos(e.above,previous ? previous : HWND_TOP,r.left,r.top,w,h,SWP_NOACTIVATE|SWP_SHOWWINDOW)) { error=GetLastError(); return false; }
+            const auto insertion=topmost && (!previous || !(GetWindowLongPtrW(previous,GWL_EXSTYLE)&WS_EX_TOPMOST))
+                ? HWND_TOPMOST : (previous ? previous : HWND_TOP);
+            if (!SetWindowPos(e.above,insertion,r.left,r.top,w,h,SWP_NOACTIVATE|SWP_SHOWWINDOW)) { error=GetLastError(); return false; }
         }
         return true;
     }
@@ -194,9 +205,9 @@ bool EffectLayers::set(const Window& target,const Effects& effects,DWORD& error)
         DWORD affinity=0;
         if (!GetWindowDisplayAffinity(reinterpret_cast<HWND>(target.handle),&affinity) || affinity!=0x11) { error=ERROR_NOT_SUPPORTED; return false; }
         if (GetWindowLongPtrW(reinterpret_cast<HWND>(target.handle),GWL_EXSTYLE)&WS_EX_LAYERED) { error=ERROR_NOT_SUPPORTED; return false; }
-        entry->behind=state->layer(); if (!entry->behind) { error=GetLastError(); return false; }
+        entry->behind=state->layer(reinterpret_cast<HWND>(target.handle)); if (!entry->behind) { error=GetLastError(); return false; }
     }
-    if (effects.mark!=Mark::none && !effects.capture_only) { entry->above=state->layer(); if (!entry->above) { error=GetLastError(); return false; } }
+    if (effects.mark!=Mark::none && !effects.capture_only) { entry->above=state->layer(reinterpret_cast<HWND>(target.handle)); if (!entry->above) { error=GetLastError(); return false; } }
     // Include the candidate in the resource budget before allocating a surface.
     auto previous=state->entries.extract(key);
     state->entries[key]=std::move(entry);

@@ -6,6 +6,9 @@
 #include "app/layout.h"
 #include "app/rtl_layout.h"
 #include "app/preferences.h"
+#include "app/protection_controls.h"
+#include "platform/windows/capture_shield.h"
+#include "platform/windows/auto_window_guard.h"
 #include "app/effects_dialog.h"
 #include "app/themed_controls.h"
 #include "app/watermark_files_dialog.h"
@@ -73,16 +76,20 @@ av::ProfileV4 modern_profile(const av::Profile& source) {
 constexpr UINT completed = WM_APP + 1;
 constexpr UINT tray_event = WM_APP + 2;
 constexpr UINT layer_problem = WM_APP + 3;
+constexpr UINT window_discovered = WM_APP + 4;
+constexpr auto auto_new_windows = av::ui::auto_new_windows_id;
+constexpr auto screen_shield_check = av::ui::screen_shield_id;
 enum Id {
     filter = 100, refresh, exclude, blank, restore, remember, save, load, geometry, export_list, apply_rules,
     exit_app = 200, about, theme_system, theme_light, theme_dark, accent, lang_auto, lang_zh, lang_en,
     lang_es, lang_fr, lang_ru, lang_ar, lang_tr, lang_ja, lang_ko,
-    self_exclude, self_restore, select_all, clear_selection, view_windows, view_processes,
+    self_exclude, self_restore, select_all = av::ui::select_all_id, clear_selection = av::ui::clear_selection_id, view_windows, view_processes,
     settings = 300, tabs, action_group, profile_group, exclude_all, restore_all, preferences, show_window,
     effects, selection_summary, batch_group, clear_filter, watermark_files,
     rules_dialog, target_taskbar_hide, target_taskbar_show, pick_window,
     mode_group, mode_transparent, mode_black, help = 400
 };
+constexpr int protection_checks[] = {mode_transparent, mode_black, auto_new_windows, screen_shield_check};
 struct Result {
     bool enumeration = false;
     bool automatic = false, publish_windows = true;
@@ -118,7 +125,12 @@ struct App {
     std::thread worker;
     std::unique_ptr<Result> pending;
     std::atomic_bool cancel{false};
-    bool working = false, process_view = false, dark = false;
+    bool working = false, quiet_work = false, process_view = false, dark = false;
+    bool protect_existing_pending = false;
+    DWORD auto_test_thread = 0;
+    unsigned auto_protected_count = 0;
+    DWORD auto_last_error = 0;
+    std::vector<int> deferred_commands;
     bool force_exit = false, preferences_open = false, shown = false, auto_initialized = false;
     bool mode_theme_ready = false, syncing_mode = false, in_size_move = false;
     int layout_width = 0, layout_height = 0;
@@ -128,9 +140,12 @@ struct App {
     int last_column_order[5]{};
     bool taskbar_style_dirty = false, initial_dpi_pending = true;
     av::AutoTracker auto_tracker;
+    av::AutoWindowGuard auto_guard;
     av::Tray tray;
     av::TaskbarLedger taskbar;
     av::SelfPrivacy privacy;
+    av::CaptureShield capture_shield;
+    std::wstring shield_status;
     UINT taskbar_created = 0;
     ULONGLONG last_refresh = 0, last_auto = 0;
     std::wstring randomized_title, randomized_tip;
@@ -187,6 +202,8 @@ struct App {
         av::show_about(hwnd, options, about_labels(), initial_tab);
     }
     ~App() {
+        auto_guard.stop();
+        capture_shield.stop();
         stop_all_sessions();
         if (pick_overlay) DestroyWindow(pick_overlay);
         if (worker.joinable()) worker.join();
@@ -205,6 +222,31 @@ struct App {
         SendMessageW(GetDlgItem(hwnd,mode_transparent),BM_SETCHECK,black?BST_UNCHECKED:BST_CHECKED,0);
         SendMessageW(GetDlgItem(hwnd,mode_black),BM_SETCHECK,black?BST_CHECKED:BST_UNCHECKED,0);
         syncing_mode=false;
+    }
+    void sync_auto_check() {
+        SendDlgItemMessageW(hwnd,auto_new_windows,BM_SETCHECK,profile.preferences.auto_hide?BST_CHECKED:BST_UNCHECKED,0);
+    }
+    void sync_capture_check() {
+        SendDlgItemMessageW(hwnd,screen_shield_check,BM_SETCHECK,capture_shield.active()?BST_CHECKED:BST_UNCHECKED,0);
+    }
+    void poll_capture_shield() {
+        if (!capture_shield.active()) {
+            if (!shield_status.empty()) {
+                const auto error=capture_shield.report().error;
+                sync_capture_check(); shield_status.clear(); update_runtime();
+                if (error) fail(error);
+            }
+            return;
+        }
+        const auto r=capture_shield.report();
+        const auto label=std::wstring(av::text_key(r.attached?L"shield.attached":L"shield.waiting",language));
+        const auto detail=label+L" · "+std::to_wstring(r.attached)+L"/"+std::to_wstring(r.discovered)
+            +(r.pending?L" · "+std::wstring(av::text_key(L"shield.connecting",language))+L": "+std::to_wstring(r.pending):L"")
+            +(r.failed?L" · "+std::wstring(tr(Text::error))+L": "+std::to_wstring(r.failed):L"")
+            +L" · GDI "+std::to_wstring(r.gdi_frames)
+            +L" / DXGI "+std::to_wstring(r.dxgi_frames)+L" / WGC "+std::to_wstring(r.wgc_frames)
+            +(r.error?L" · "+r.application+L": "+av::error_text(r.error):L"");
+        if (detail!=shield_status) { shield_status=detail; if (!working || quiet_work) message(detail); }
     }
     void update_pick_overlay() {
         if (!pick_target || !IsWindow(pick_target)) {
@@ -317,12 +359,17 @@ struct App {
             if (position != std::wstring::npos) text.replace(position, marker.size(), std::to_wstring(value));
         };
         put(0, rows.size()); put(1, static_cast<std::size_t>(ListView_GetSelectedCount(list))); put(2, targets.size());
-        SetWindowTextW(GetDlgItem(hwnd,selection_summary),text.c_str());
-        if (working) return;
-        for (const int id : {exclude,restore,remember,effects}) EnableWindow(GetDlgItem(hwnd,id),!targets.empty());
-        for (const int id : {exclude_all,restore_all,select_all,export_list}) EnableWindow(GetDlgItem(hwnd,id),!rows.empty());
-        EnableWindow(GetDlgItem(hwnd,clear_selection),!targets.empty());
-        for (const int id : {apply_rules,geometry}) EnableWindow(GetDlgItem(hwnd,id),!profile.rules.empty());
+        wchar_t old[512]{}; GetDlgItemTextW(hwnd,selection_summary,old,512);
+        if (text!=old) SetWindowTextW(GetDlgItem(hwnd,selection_summary),text.c_str());
+        if (working && !quiet_work) return;
+        auto enable=[&](int id,bool value) {
+            const auto control=GetDlgItem(hwnd,id);
+            if ((IsWindowEnabled(control)!=FALSE)!=value) EnableWindow(control,value);
+        };
+        for (const int id : {exclude,restore,remember,effects}) enable(id,!targets.empty());
+        for (const int id : {exclude_all,restore_all,select_all,export_list}) enable(id,!rows.empty());
+        enable(clear_selection,!targets.empty());
+        for (const int id : {apply_rules,geometry}) enable(id,!profile.rules.empty());
     }
     int icon_for(const av::Window& window) {
         const auto key=window.path.empty() ? window.class_name : window.path;
@@ -653,23 +700,38 @@ struct App {
         if ((options.self_protect || (known && actual)) && actual!=desired)
             if (!SetWindowDisplayAffinity(hwnd,desired)) fail(GetLastError());
         privacy.set_enabled(options.self_protect);
-        if (options.auto_refresh || options.auto_hide) {
+        if (options.auto_hide && !auto_guard.active() && !auto_guard.error()) {
+            DWORD error=0;
+            protect_existing_pending=options.protect_on_start;
+            auto_protected_count=0; auto_last_error=0;
+            if (!auto_guard.start(hwnd,window_discovered,preferred_mode(),error,auto_test_thread)) {
+                profile.preferences.auto_hide=false; persist(); sync_auto_check(); fail(error);
+            } else message(std::wstring(tr(Text::auto_protection))+L" · "+tr(Text::busy));
+        } else if (!options.auto_hide) {
+            auto_guard.stop(); protect_existing_pending=false;
+        }
+        if (options.auto_refresh || capture_shield.active()) {
             if (!SetTimer(hwnd,7,250,nullptr)) fail(ERROR_NO_SYSTEM_RESOURCES);
         } else KillTimer(hwnd,7);
     }
-    DWORD commit_profile(const av::Profile& candidate) {
+    DWORD commit_profile(const av::Profile& candidate,bool refresh_appearance=true) {
         DWORD error=0;
         if (config_path.empty()) return ERROR_PATH_NOT_FOUND;
         if (!av::save_profile_v4(config_path,modern_profile(candidate),error)) return error;
-        bool policy_changed=profile.preferences.auto_hide!=candidate.preferences.auto_hide
-            || profile.preferences.auto_mode!=candidate.preferences.auto_mode || profile.preferences.programs!=candidate.preferences.programs
-            || profile.preferences.window_wait_ms!=candidate.preferences.window_wait_ms || profile.rules.size()!=candidate.rules.size();
-        if (!policy_changed) for (std::size_t i=0;i<profile.rules.size();++i) {
-            const auto& a=profile.rules[i]; const auto& b=candidate.rules[i];
-            if (a.path!=b.path || a.class_name!=b.class_name || a.title!=b.title || a.mode!=b.mode || a.effects!=b.effects) { policy_changed=true; break; }
+        const bool enable=!profile.preferences.auto_hide && candidate.preferences.auto_hide;
+        profile=candidate;
+        if (enable) { auto_tracker.clear(); auto_guard.stop(); }
+        if (refresh_appearance) appearance(); else sync_auto_check();
+        if (enable && auto_guard.error()) {
+            DWORD start_error=0;
+            protect_existing_pending=profile.preferences.protect_on_start;
+            if (!auto_guard.start(hwnd,window_discovered,preferred_mode(),start_error,auto_test_thread)) {
+                profile.preferences.auto_hide=false; persist(); sync_auto_check(); return start_error;
+            }
         }
-        profile=candidate; if (policy_changed) auto_tracker.clear(); auto_initialized=true;
-        appearance(); update_runtime(); return ERROR_SUCCESS;
+        auto_guard.set_mode(preferred_mode());
+        update_runtime();
+        return ERROR_SUCCESS;
     }
     void open_preferences() {
         if (preferences_open) { restore_main(); return; }
@@ -745,6 +807,11 @@ struct App {
             const auto* caption = id == refresh ? tr(Text::refresh) : label;
             SIZE size{}; if (dc) GetTextExtentPoint32W(dc, caption, lstrlenW(caption), &size);
             spec.buttons.push_back({id, size.cx});
+        }
+        for (const int id : {auto_new_windows,screen_shield_check,static_cast<int>(mode_transparent),static_cast<int>(mode_black)}) {
+            wchar_t caption[256]{}; GetDlgItemTextW(hwnd,id,caption,256);
+            SIZE size{}; if (dc) GetTextExtentPoint32W(dc,caption,lstrlenW(caption),&size);
+            spec.buttons.push_back({id, size.cx + px(10)});
         }
         auto measure = [&](Text key) {
             SIZE size{};
@@ -921,7 +988,11 @@ struct App {
         SetWindowTextW(GetDlgItem(hwnd,mode_group),av::text_key(L"pref.scheme",language));
         SetWindowTextW(GetDlgItem(hwnd,mode_transparent),av::text_key(L"mode.transparent",language));
         SetWindowTextW(GetDlgItem(hwnd,mode_black),av::text_key(L"mode.black",language));
+        SetWindowTextW(GetDlgItem(hwnd,auto_new_windows),av::text_key(L"auto.new_windows",language));
+        SetWindowTextW(GetDlgItem(hwnd,screen_shield_check),av::text_key(L"shield.label",language));
         sync_mode_checks();
+        sync_auto_check();
+        sync_capture_check();
         auto set_reading = [&](HWND control, bool value) {
             if (!control) return;
             auto ex = GetWindowLongPtrW(control, GWL_EXSTYLE);
@@ -929,7 +1000,7 @@ struct App {
             SetWindowLongPtrW(control, GWL_EXSTYLE, ex);
         };
         main_theme.palette=palette; main_theme.rtl=rtl;
-        for (const int id : {mode_transparent,mode_black}) {
+        for (const int id : protection_checks) {
             const HWND control=GetDlgItem(hwnd,id);
             if (!control) continue;
             if (mode_theme_ready) SetWindowTheme(control,dark?L"":L"Explorer",nullptr);
@@ -943,7 +1014,7 @@ struct App {
         mode_theme_ready=true;
         if (aim_control) InvalidateRect(aim_control,nullptr,TRUE);
         if (tips) {
-            for (auto [id,key] : {std::pair<int,Text>{exclude,Text::protection_tip},{effects,Text::effects},{restore,Text::restore_tip},{exclude_all,Text::all_tip},{restore_all,Text::all_tip},{clear_filter,Text::clear_filter}}) {
+            for (auto [id,key] : {std::pair<int,Text>{exclude,Text::protection_tip},{effects,Text::effects},{restore,Text::restore_tip},{exclude_all,Text::all_tip},{restore_all,Text::all_tip},{clear_filter,Text::clear_filter},{auto_new_windows,Text::pref_auto}}) {
                 TOOLINFOW tool{sizeof(tool)}; tool.hwnd=hwnd; tool.uId=reinterpret_cast<UINT_PTR>(GetDlgItem(hwnd,id)); tool.lpszText=const_cast<wchar_t*>(tr(key));
                 SendMessageW(tips,TTM_UPDATETIPTEXTW,0,reinterpret_cast<LPARAM>(&tool));
             }
@@ -1043,22 +1114,25 @@ struct App {
         if (same_query) scroll_to(top_key);
         rendering=false; selection_changed();
     }
-    template<class Work> void start(Work work) {
+    template<class Work> void start(Work work,bool background_job=false) {
         if (working) return;
         if (worker.joinable()) worker.join();
-        working = true; cancel = false; message(tr(Text::busy));
-        for (const auto button : buttons) EnableWindow(button,FALSE);
-        if (aim_control) EnableWindow(aim_control,FALSE);
-        for (const int id : {mode_transparent,mode_black}) EnableWindow(GetDlgItem(hwnd,id),FALSE);
-        EnableWindow(GetDlgItem(hwnd,refresh),TRUE); SetWindowTextW(GetDlgItem(hwnd,refresh),tr(Text::cancel));
-        EnableWindow(tab,FALSE);
+        working = true; quiet_work=background_job; cancel = false;
+        if (!background_job) {
+            message(tr(Text::busy));
+            for (const auto button : buttons) EnableWindow(button,FALSE);
+            if (aim_control) EnableWindow(aim_control,FALSE);
+            for (const int id : protection_checks) EnableWindow(GetDlgItem(hwnd,id),FALSE);
+            EnableWindow(GetDlgItem(hwnd,refresh),TRUE); SetWindowTextW(GetDlgItem(hwnd,refresh),tr(Text::cancel));
+            EnableWindow(tab,FALSE);
+        }
         worker = std::thread([this, work] {
             auto result = std::make_unique<Result>();
             try { work(*result); } catch (...) { result->error = ERROR_NOT_ENOUGH_MEMORY; ++result->failed; }
             pending = std::move(result); PostMessageW(hwnd, completed, 0, 0);
         });
     }
-    void refresh_list(bool automatic=false,bool publish=true) {
+    void refresh_list(bool automatic=false,bool publish=true,bool background_job=false) {
         const auto settings_snapshot=profile;
         const auto tracker=auto_tracker;
         const bool initial=!auto_initialized;
@@ -1070,9 +1144,11 @@ struct App {
             for (auto& window : r.windows) {
                 if (cancel) break;
                 if (window.pid==GetCurrentProcessId()) continue;
+                // This opt-in pass only applies existing-window policies.
+                // Newly created windows are handled directly by AutoWindowGuard.
                 av::Mode requested=settings_snapshot.preferences.auto_mode; av::Effects effects; bool matched=false;
-                for (const auto& rule : settings_snapshot.rules) if (av::matches(rule,window)) { matched=true; requested=rule.mode; effects=rule.effects; break; }
-                if (!matched) for (const auto& program : settings_snapshot.preferences.programs) if (av::program_matches(program,window)) { matched=true; break; }
+                for (const auto& rule:settings_snapshot.rules) if (av::matches(rule,window)) { matched=true; requested=rule.mode; effects=rule.effects; break; }
+                if (!matched) for (const auto& program:settings_snapshot.preferences.programs) if (av::program_matches(program,window)) { matched=true; break; }
                 if (!matched || (requested==av::Mode::none && !av::has_effects(effects)) || !r.tracker.needs_attempt(window,GetTickCount64(),settings_snapshot.preferences.window_wait_ms)) continue;
                 const bool session=needs_capture_session(effects);
                 DWORD error=0;
@@ -1086,27 +1162,109 @@ struct App {
                     if (window.affinity_known) window.mode=static_cast<av::Mode>(actual);
                 } else { ++r.failed; if (!r.error) { r.error=error; r.target=window.title; } }
             }
-        });
+        },background_job);
+    }
+    void protect_existing_if_requested() {
+        if (protect_existing_pending && auto_guard.ready() && !working && profile.preferences.auto_hide) {
+            protect_existing_pending=false; auto_tracker.clear();
+            refresh_list(true,false,true);
+        }
+    }
+    void auto_event(WPARAM wp,LPARAM lp) {
+        if (!profile.preferences.auto_hide) return;
+        if (!wp) {
+            if (lp) {
+                profile.preferences.auto_hide=false; persist(); sync_auto_check();
+                protect_existing_pending=false; auto_guard.stop();
+                message(std::wstring(tr(Text::auto_protection))+L" · "+av::error_text(static_cast<DWORD>(lp)));
+            } else if (auto_guard.ready()) {
+                message(std::wstring(tr(Text::auto_protection))+L" · "+tr(Text::ready));
+                protect_existing_if_requested();
+            }
+            return;
+        }
+        const auto target=reinterpret_cast<HWND>(wp);
+        DWORD actual=0;
+        const bool known=GetWindowDisplayAffinity(target,&actual) && av::valid_mode(actual);
+        if (lp || !known) {
+            const auto error=lp?static_cast<DWORD>(lp):GetLastError();
+            if (error && error!=auto_last_error) {
+                auto_last_error=error;
+                message(std::wstring(tr(Text::auto_protection))+L" · "+av::error_text(error));
+            }
+            return;
+        }
+        if (!actual) return;
+        std::set<av::WindowKey> changed;
+        for (auto& window:windows) if (window.handle==reinterpret_cast<std::uintptr_t>(target) && av::same_window(window)) {
+            window.affinity_known=true; window.mode=static_cast<av::Mode>(actual);
+            changed.insert(av::window_key(window));
+        }
+        refresh_changed_states(changed);
+        ++auto_protected_count;
+        SetTimer(hwnd,10,300,nullptr);
+    }
+    void auto_notice() {
+        KillTimer(hwnd,10);
+        if (!profile.preferences.auto_hide || !auto_protected_count) return;
+        const auto notification=std::wstring(tr(Text::auto_protected))+L": "+std::to_wstring(auto_protected_count);
+        message(notification);
+        if (profile.preferences.notify_auto_hide) tray.notify(tr(Text::auto_protection),notification);
+        auto_protected_count=0;
     }
     void timer() {
+        poll_capture_shield();
         if (working || preferences_open) return;
-        const ULONGLONG now=GetTickCount64();
+        const auto now=GetTickCount64();
         const auto& options=profile.preferences;
-        const bool refresh_due=options.auto_refresh && now-last_refresh>=options.refresh_ms;
-        const bool auto_due=options.auto_hide && now-last_auto>=500;
-        if (!refresh_due && !auto_due) return;
-        if (refresh_due) last_refresh=now;
-        if (auto_due) last_auto=now;
-        refresh_list(auto_due,refresh_due);
+        if (options.auto_refresh && now-last_refresh>=options.refresh_ms) {
+            last_refresh=now; refresh_list(false,true,true);
+        }
+    }
+    bool snapshot_changed(const std::vector<av::Window>& incoming) const {
+        if (incoming.size()!=windows.size()) return true;
+        std::map<av::WindowKey,const av::Window*> by_key;
+        for (const auto& item : incoming) by_key.emplace(av::window_key(item),&item);
+        for (const auto& previous : windows) {
+            const auto found=by_key.find(av::window_key(previous));
+            if (found==by_key.end()) return true;
+            const auto& next=*found->second;
+            if (previous.tid!=next.tid || previous.title!=next.title || previous.class_name!=next.class_name
+                || previous.path!=next.path || previous.architecture!=next.architecture
+                || previous.mode!=next.mode || previous.affinity_known!=next.affinity_known) return true;
+        }
+        return false;
+    }
+    void refresh_changed_states(const std::set<av::WindowKey>& changed) {
+        if (changed.empty()) return;
+        if (sort_column==3) { render(); return; }
+        for (std::size_t row=0;row<rows.size();++row) {
+            const auto& window=windows[rows[row]];
+            bool affected=changed.count(av::window_key(window))!=0;
+            if (process_view) for (const auto& key : changed)
+                if (std::get<1>(key)==window.pid && std::get<2>(key)==window.process_created) affected=true;
+            if (!affected) continue;
+            auto state=state_for(window);
+            if (process_view) for (const auto& other : windows)
+                if (other.pid==window.pid && other.process_created==window.process_created && state_for(other)!=state) { state=tr(Text::mixed); break; }
+            wchar_t old[512]{};
+            ListView_GetItemText(list,static_cast<int>(row),3,old,512);
+            if (state!=old) ListView_SetItemText(list,static_cast<int>(row),3,const_cast<wchar_t*>(state.c_str()));
+            ListView_RedrawItems(list,static_cast<int>(row),static_cast<int>(row));
+        }
     }
     void finish() {
         if (worker.joinable()) worker.join();
-        working = false; auto result = std::move(pending);
-        for (const auto button : buttons) EnableWindow(button,TRUE);
-        if (aim_control) EnableWindow(aim_control,TRUE);
-        for (const int id : {mode_transparent,mode_black}) EnableWindow(GetDlgItem(hwnd,id),TRUE);
-        EnableWindow(tab,TRUE);
-        SetWindowTextW(GetDlgItem(hwnd,refresh),tr(Text::refresh));
+        const bool was_quiet=quiet_work;
+        working = false; quiet_work=false; auto result = std::move(pending);
+        if (!was_quiet) {
+            shield_status.clear();
+            for (const auto button : buttons) EnableWindow(button,TRUE);
+            if (aim_control) EnableWindow(aim_control,TRUE);
+            for (const int id : protection_checks) EnableWindow(GetDlgItem(hwnd,id),TRUE);
+            EnableWindow(tab,TRUE);
+            SetWindowTextW(GetDlgItem(hwnd,refresh),tr(Text::refresh));
+        }
         if (!result) return;
         for (const auto& [target,effects] : result->applied) {
             const auto key=av::window_key(target);
@@ -1136,34 +1294,48 @@ struct App {
                 if (!profile.preferences.protect_on_start) auto_tracker.seed(result->windows);
                 auto_initialized=true;
             }
-            if (result->automatic) auto_tracker=std::move(result->tracker);
+            if (result->automatic) {
+                auto_tracker=std::move(result->tracker);
+            }
             if (result->publish_windows) {
+                result->windows.erase(std::remove_if(result->windows.begin(),result->windows.end(),[](const av::Window& window) { return window.title.empty(); }),result->windows.end());
+            }
+            const bool publish=result->publish_windows && (!was_quiet || snapshot_changed(result->windows) || !result->applied.empty());
+            if (publish) {
                 av::WindowKey top_key{},focus_key{};
                 const int top=ListView_GetTopIndex(list),focus=ListView_GetNextItem(list,-1,LVNI_FOCUSED);
                 if (top>=0 && static_cast<std::size_t>(top)<rows.size()) top_key=av::window_key(windows[rows[top]]);
                 if (focus>=0 && static_cast<std::size_t>(focus)<rows.size()) focus_key=av::window_key(windows[rows[focus]]);
                 const auto previous=selected(); std::set<av::WindowKey> selected_keys;
                 for (const auto& window : previous) selected_keys.insert(av::window_key(window));
-                ListView_DeleteAllItems(list); rows.clear(); windows=std::move(result->windows);
-                windows.erase(std::remove_if(windows.begin(),windows.end(),[](const av::Window& window) { return window.title.empty(); }),windows.end());
+                windows=std::move(result->windows); rows.clear();
                 render();
                 for (std::size_t row=0;row<rows.size();++row) if (selected_keys.count(av::window_key(windows[rows[row]]))) ListView_SetItemState(list,static_cast<int>(row),LVIS_SELECTED,LVIS_SELECTED);
                 for (std::size_t row=0;row<rows.size();++row) if (focus_key==av::window_key(windows[rows[row]])) ListView_SetItemState(list,static_cast<int>(row),LVIS_FOCUSED,LVIS_FOCUSED);
                 scroll_to(top_key);
             } else {
-                std::map<av::WindowKey,std::pair<av::Mode,bool>> states;
-                for (const auto& window : result->windows) states[av::window_key(window)]={window.mode,window.affinity_known};
+                std::map<av::WindowKey,const av::Window*> states;
+                std::set<av::WindowKey> changed;
+                for (const auto& item : result->applied) changed.insert(av::window_key(item.first));
+                for (const auto& window : result->windows) states[av::window_key(window)]=&window;
                 for (auto& window : windows) {
                     const auto found=states.find(av::window_key(window));
-                    if (found!=states.end()) { window.mode=found->second.first; window.affinity_known=found->second.second; }
+                    if (found==states.end()) continue;
+                    const auto& next=*found->second;
+                    if (window.mode!=next.mode || window.affinity_known!=next.affinity_known) {
+                        changed.insert(av::window_key(window)); window.mode=next.mode; window.affinity_known=next.affinity_known;
+                    }
+                    if (result->publish_windows) {
+                        window.x=next.x; window.y=next.y; window.width=next.width; window.height=next.height; window.show=next.show;
+                    }
                 }
-                render();
+                refresh_changed_states(changed);
             }
             if (result->automatic && result->ok) {
                 const auto notification=std::wstring(tr(Text::auto_protected))+L": "+std::to_wstring(result->ok);
                 message(notification);
                 if (profile.preferences.notify_auto_hide) tray.notify(tr(Text::auto_protection),notification);
-            } else if (!result->automatic) message(std::wstring(tr(Text::ready)) + L" · " + std::to_wstring(windows.size()) + L" · " + tr(Text::rules) + L": " + std::to_wstring(profile.rules.size()));
+            } else if (!result->automatic && !was_quiet) message(std::wstring(tr(Text::ready)) + L" · " + std::to_wstring(windows.size()) + L" · " + tr(Text::rules) + L": " + std::to_wstring(profile.rules.size()));
         } else {
             message(std::wstring(tr(Text::result)) + L": " + std::to_wstring(result->ok) + L" / " + std::to_wstring(result->failed)
                 + (result->error ? L" · " + result->target + L" · " + av::error_text(result->error) : L""));
@@ -1182,7 +1354,11 @@ struct App {
             else message(av::text_key(L"pick.not_found", language));
         }
         if (result->enumeration && result->error) fail(result->error);
-        selection_changed();
+        if (!was_quiet || !result->applied.empty()) selection_changed();
+        if (!deferred_commands.empty()) {
+            const int next=deferred_commands.front(); deferred_commands.erase(deferred_commands.begin());
+            command(next);
+        }
     }
     void protect(av::Mode mode, bool all = false, av::Effects effects = {}) {
         auto targets = selected();
@@ -1245,8 +1421,38 @@ struct App {
     void command(int id) {
         if (id == exit_app) { force_exit=true; SendMessageW(hwnd, WM_CLOSE, 0, 0); return; }
         if (id == show_window) { restore_main(); return; }
-        if (working) { if (id==refresh) { cancel=true; message(tr(Text::cancelling)); } return; }
+        if (id==screen_shield_check && capture_shield.active()) {
+            capture_shield.stop(); sync_capture_check(); shield_status.clear();
+            update_runtime();
+            message(av::text_key(L"shield.stopped",language)); return;
+        }
+        if (working) {
+            if (quiet_work) { cancel=true; deferred_commands.push_back(id); }
+            else if (id==refresh) { cancel=true; message(tr(Text::cancelling)); }
+            return;
+        }
         switch (id) {
+        case screen_shield_check: {
+            sync_capture_check();
+            preferences_open=true;
+            const UINT direction=rtl?MB_RTLREADING|MB_RIGHT:0;
+            const bool consent=MessageBoxW(hwnd,av::text_key(L"shield.confirm",language),av::text_key(L"shield.label",language),
+                MB_YESNO|MB_ICONWARNING|MB_DEFBUTTON2|direction)==IDYES;
+            preferences_open=false;
+            if (consent) {
+                DWORD error=0;
+                if (!capture_shield.start_auto(error)) fail(error);
+                else { shield_status.clear(); update_runtime(); poll_capture_shield(); }
+            }
+            sync_capture_check(); break;
+        }
+        case auto_new_windows: {
+            auto candidate=profile;
+            candidate.preferences.auto_hide=SendDlgItemMessageW(hwnd,auto_new_windows,BM_GETCHECK,0,0)==BST_CHECKED;
+            const DWORD error=commit_profile(candidate,false);
+            if (error) { sync_auto_check(); fail(error); }
+            break;
+        }
         case refresh: refresh_list(); break;
         case exclude: protect(preferred_mode()); break;
         case blank: protect(av::Mode::blank); break;
@@ -1317,6 +1523,7 @@ struct App {
             profile.preferences.auto_mode = id == mode_black ? av::Mode::blank : av::Mode::exclude;
             persist();
             sync_mode_checks();
+            auto_guard.set_mode(preferred_mode());
             break;
         }
         case settings: show_settings(); break;
@@ -1383,6 +1590,8 @@ struct App {
         } else font = CreateFontW(-px(12),0,0,0,FW_NORMAL,FALSE,FALSE,FALSE,DEFAULT_CHARSET,OUT_DEFAULT_PRECIS,CLIP_DEFAULT_PRECIS,CLEARTYPE_QUALITY,DEFAULT_PITCH,L"Segoe UI");
         for (const auto control : {edit,list,status,tab,GetDlgItem(hwnd,action_group),GetDlgItem(hwnd,profile_group),GetDlgItem(hwnd,batch_group),GetDlgItem(hwnd,selection_summary),GetDlgItem(hwnd,mode_group),GetDlgItem(hwnd,mode_transparent),GetDlgItem(hwnd,mode_black)}) if (control) SendMessageW(control,WM_SETFONT,reinterpret_cast<WPARAM>(font),TRUE);
         for (const auto button : buttons) SendMessageW(button,WM_SETFONT,reinterpret_cast<WPARAM>(font),TRUE);
+        for (const int id : {auto_new_windows,screen_shield_check})
+            SendDlgItemMessageW(hwnd,id,WM_SETFONT,reinterpret_cast<WPARAM>(font),TRUE);
         if (old_font) DeleteObject(old_font);
         measure_layout();
         const auto old_images=images; images=ImageList_Create(px(20),px(30),ILC_COLOR24|ILC_MASK,16,16); icon_cache.clear();
@@ -1406,8 +1615,15 @@ struct App {
         status = CreateWindowExW(0, L"STATIC", L"", WS_CHILD | WS_VISIBLE | SS_LEFTNOWORDWRAP, 0,0,0,0,hwnd,nullptr,instance,nullptr);
         for (const int id : {profile_group,batch_group}) CreateWindowExW(0,L"STATIC",L"",WS_CHILD|WS_VISIBLE|SS_OWNERDRAW,0,0,0,0,hwnd,reinterpret_cast<HMENU>(static_cast<INT_PTR>(id)),instance,nullptr);
         CreateWindowExW(0,L"STATIC",L"",WS_CHILD|WS_VISIBLE|SS_LEFTNOWORDWRAP,0,0,0,0,hwnd,reinterpret_cast<HMENU>(selection_summary),instance,nullptr);
-        const int ids[] = {exclude,effects,restore,exclude_all,restore_all,select_all,clear_selection,refresh,remember,apply_rules,geometry,save,load,export_list,settings,about,clear_filter};
-        for (const int id : ids) buttons.push_back(CreateWindowExW(0,L"BUTTON",L"",WS_CHILD|WS_VISIBLE|WS_TABSTOP|BS_PUSHBUTTON,0,0,0,0,hwnd,reinterpret_cast<HMENU>(static_cast<INT_PTR>(id)),instance,nullptr));
+        const int ids[] = {exclude,effects,restore,exclude_all,restore_all,select_all,clear_selection,refresh,
+            screen_shield_check,auto_new_windows,remember,apply_rules,geometry,save,load,export_list,settings,about,clear_filter};
+        for (const int id : ids) {
+            const bool check=id==screen_shield_check || id==auto_new_windows;
+            const DWORD access=WS_TABSTOP;
+            const HWND control=CreateWindowExW(0,L"BUTTON",L"",WS_CHILD|WS_VISIBLE|access|(check?BS_AUTOCHECKBOX:BS_PUSHBUTTON),
+                0,0,0,0,hwnd,reinterpret_cast<HMENU>(static_cast<INT_PTR>(id)),instance,nullptr);
+            if (!check) buttons.push_back(control);
+        }
         WNDCLASSEXW aim{sizeof(aim)};
         aim.lpfnWndProc=aim_control_procedure; aim.hInstance=instance;
         aim.hCursor=LoadCursorW(nullptr,IDC_HAND);
@@ -1423,7 +1639,8 @@ struct App {
             0,0,0,0,hwnd,reinterpret_cast<HMENU>(static_cast<INT_PTR>(mode_black)),instance,nullptr);
         tips=CreateWindowExW(WS_EX_TOPMOST,TOOLTIPS_CLASSW,nullptr,WS_POPUP|TTS_ALWAYSTIP|TTS_NOPREFIX,CW_USEDEFAULT,CW_USEDEFAULT,CW_USEDEFAULT,CW_USEDEFAULT,hwnd,nullptr,instance,nullptr);
         SendMessageW(tips,TTM_SETMAXTIPWIDTH,0,px(360));
-        for (int id : {exclude,effects,restore,exclude_all,restore_all,clear_filter}) {
+        const int tip_controls[] = {exclude,effects,restore,exclude_all,restore_all,clear_filter,auto_new_windows};
+        for (const int id : tip_controls) {
             TOOLINFOW tool{sizeof(tool)}; tool.uFlags=TTF_IDISHWND|TTF_SUBCLASS; tool.hwnd=hwnd; tool.uId=reinterpret_cast<UINT_PTR>(GetDlgItem(hwnd,id)); tool.lpszText=const_cast<wchar_t*>(L"");
             SendMessageW(tips,TTM_ADDTOOLW,0,reinterpret_cast<LPARAM>(&tool));
         }
@@ -1614,9 +1831,11 @@ LRESULT CALLBACK procedure(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp) {
     if (app->taskbar_created && msg==app->taskbar_created) { app->tray.removed_by_shell(); app->update_runtime(); return 0; }
     switch (msg) {
     case WM_CREATE: app->create(); return 0;
+    case window_discovered: app->auto_event(wp,lp); return 0;
     case WM_TIMER:
         if (wp==7) app->timer();
         else if (wp==8) app->poll_sessions();
+        else if (wp==10) app->auto_notice();
         return 0;
     case layer_problem: if (wp) app->fail(static_cast<DWORD>(wp)); app->render(); return 0;
     case tray_event:
@@ -1755,14 +1974,14 @@ LRESULT CALLBACK procedure(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp) {
     }
     case WM_PAINT: app->paint(); return 0;
     case WM_ERASEBKGND: return 1;
-    case completed: app->finish(); return 0;
+    case completed: app->finish(); app->protect_existing_if_requested(); return 0;
     case WM_APP + 50: app->privacy.sync(); return 0;
     case WM_CLOSE:
         if (!app->force_exit && app->profile.preferences.close_to_tray) {
             if (app->tray.active()) ShowWindow(hwnd,SW_HIDE); else app->fail(ERROR_NOT_READY);
             return 0;
         }
-        KillTimer(hwnd,7); KillTimer(hwnd,8); app->stop_all_sessions();
+        KillTimer(hwnd,7); KillTimer(hwnd,8); KillTimer(hwnd,10); app->auto_guard.stop(); app->capture_shield.stop(); app->stop_all_sessions();
         if (app->pick_overlay) { DestroyWindow(app->pick_overlay); app->pick_overlay=nullptr; }
         app->privacy.detach(); app->tray.remove(); app->layers.clear(); app->taskbar.restore_all();
         app->cancel = true; if (app->worker.joinable()) app->worker.join(); app->pending.reset(); av::cleanup_session_payloads(); DestroyWindow(hwnd); return 0;

@@ -31,11 +31,13 @@
 - Choose **Window transparent** (background only) or **Window blacked out** (black block). Transparent is the default; change it in the **Default protection scheme** group on the main window.
 - Drag the aim icon above **Settings / About** onto a window and release to select it without searching the list.
 - Advanced mode can replace captured content with a solid color or text, add a visible watermark, or embed a hidden watermark.
-- Rules, automatic protection, tray mode, nine UI languages, and light/dark themes are included.
+- Enable **Auto-protect new windows** to protect new popups without a program list while keeping local interaction available.
+- Enable **Full-screen protection** and confirm the risk to return a protection image through supported capture paths. Test your capture app before relying on it.
+- Rules, tray mode, nine UI languages, and light/dark themes are included.
 
 ## Download
 
-Current release: **v0.1.2**. Each EXE runs directly; no installer, Python, Qt, or runtime is required.
+Current complete package: **0.1.3**. Each EXE runs directly; no installer, Python, Qt, or runtime is required. Choose the version by file name on mirrors; the GitHub attachments below are currently **v0.1.2**.
 
 | Download | Notes |
 |---|---|
@@ -72,14 +74,13 @@ For replacement content or watermarks, select a window and open **Advanced mode*
 
 ## Changelog
 
-### 0.1.2
+### 0.1.3
 
-- Merged the main actions into one **Protect selected** button that follows the default protection scheme (transparent or blacked out), selectable on the main window.
-- Added a draggable aim icon centered above **Settings / About**: hover for instructions, drag onto a window, and release to select it.
-- Fixed overlapping controls in the upper-right area of Advanced mode when switching capture content, and reduced unnecessary repaints.
-- Improved main-window resizing and updated the minimum height to fit the new layout.
-- The public source tree now includes the contribution image and embeds it in normal builds.
-- Rewrote the README and feature article, added demo GIFs, mirror links, and the Linux.do community note.
+- Add automatic protection for new ordinary windows without rules or a program list; local interaction stays available.
+- Add full-screen protection that connects automatically after confirmation and returns the protection image through supported capture paths.
+- Improve startup and connection scheduling so a slow process does not hold up the others, and reduce idle redraws.
+- Fix missed capture calls in Weixin and replacement / watermark ordering for topmost windows.
+- Verify protection images and recovery in local PrtSc, Weixin and QQ previews; update nine-language help.
 
 See [CHANGELOG.md](CHANGELOG.md) for full history.
 

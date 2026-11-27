@@ -1,5 +1,9 @@
 AkashaVeil yardımı (çevrimdışı)
 
+0.1.3 Tam ekran koruması: sonuçların altındaki seçeneği işaretleyip riski onaylayın. Kullanıcınızın bu oturumdaki erişilebilir normal işlemleri otomatik bağlanır. Yerel ekran kullanılabilir kalır; desteklenen GDI / DXGI / WGC yolları koruma görüntüsünü döndürür. Yavaş bir hedef diğerlerini engellemez. Durumu ve gerçek bir yakalamayı kontrol edin. Kapatmak veya çıkmak sonraki yakalamaları geri yükler. Sistem bileşenleri, korumalı işlemler, diğer API’ler ve donanım yakalama garanti edilmez.
+
+Yeni pencereleri koru: Normal uygulamaların yeni üst düzey pencereleri kural veya program listesi olmadan korunur ve yerel olarak kullanılabilir. Kapatmak sonraki pencerelerin korunmasını durdurur; korunanları ayrıca geri yükleyin. Kurallar ve liste isteğe bağlı mevcut pencere işlemi için kullanılır. Ayarlar yereldir; İptal uygulanmış değişiklikleri korur.
+
 Gelişmiş seçenekler: yakalama içeriği, görünür filigran, gizli filigran, çıktı/önizleme. İki filigran bağımsız açılıp birleştirilir; gösterim kapsamı ayrıca seçilir. Görüntü araçları otomatik hizalamalı çıkarma sayfasında açılır; gelişmiş parametreler kapalıdır.
 
 1. Hızlı başlangıç
@@ -58,7 +62,7 @@ Gelişmiş seçenekler: yakalama içeriği, görünür filigran, gizli filigran,
 
 7. Tercihler, tepsi ve görev çubuğu
 - Otomatik yenileme: seçilen aralıkta 100-60000 ms yeniler. Otomatik görev yokken arka plan anketi çalışmaz.
-- Otomatik koruma: yeni pencereler için kayıtlı kurallar ve program listesiyle eşleşir. Bildirimler, başlangıçta mevcut pencereleri işleme ve hazır olma yeniden deneme sınırı (0-60000 ms) yapılandırılabilir.
+- Yeni pencereleri koru: Normal uygulamaların yeni üst düzey pencereleri kural veya program listesi olmadan korunur ve yerel olarak kullanılabilir. Kapatmak sonraki pencerelerin korunmasını durdurur; korunanları ayrıca geri yükleyin. Kurallar ve liste isteğe bağlı mevcut pencere işlemi için kullanılır. Ayarlar yereldir; İptal uygulanmış değişiklikleri korur.
 - Tepsi: simgeyi göster, tepsiye kapat ve bu uygulamanın görev çubuğu düğmesini gizle (tepsi gerekir). Süreci yalnızca açık "Çıkış" sonlandırır.
 - Rastgeleleştirme: pencere başlığı, tepsi simgesi veya tepsi ipucu; ayar kalıcıdır.
 - Hedef görev çubuğu: seçilen pencerelerde "Ayarlar > Hedef görev çubuğu düğmesini gizle" veya "Hedef görev çubuğu düğmesini geri yükle" kullanın. Araç yalnızca değiştirdiği stil bitlerini geri yükler ve ilgisiz bitlerin üzerine yazmaz.

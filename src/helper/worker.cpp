@@ -170,6 +170,85 @@ DWORD apply(ULONGLONG* values, const wchar_t* hook_argument) {
     if (!GetWindowDisplayAffinity(hwnd, &actual)) return GetLastError();
     return actual == values[4] || (values[4] == 0x11 && actual == 1) ? ERROR_SUCCESS : ERROR_INVALID_STATE;
 }
+
+DWORD watch(const wchar_t* name,const wchar_t* hook_argument,const wchar_t* stop_name,
+            const wchar_t* ready_name,const wchar_t* change_name) {
+    const auto mapping=OpenFileMappingW(FILE_MAP_ALL_ACCESS,FALSE,name);
+    if (!mapping) return GetLastError();
+    auto* control=static_cast<AvAutoWindowControl*>(MapViewOfFile(mapping,FILE_MAP_ALL_ACCESS,0,0,sizeof(AvAutoWindowControl)));
+    if (!control) { const auto error=GetLastError(); CloseHandle(mapping); return error; }
+    const auto ready=OpenEventW(EVENT_MODIFY_STATE,FALSE,ready_name);
+    const auto stop=OpenEventW(SYNCHRONIZE,FALSE,stop_name);
+    const auto changed=OpenEventW(SYNCHRONIZE,FALSE,change_name);
+    const auto owner=OpenProcess(SYNCHRONIZE|PROCESS_QUERY_LIMITED_INFORMATION,FALSE,control->config.owner_pid);
+    DWORD error=ERROR_SUCCESS;
+    auto* hook_path=static_cast<wchar_t*>(LocalAlloc(LMEM_FIXED,path_chars*sizeof(wchar_t)));
+    auto* worker_path=static_cast<wchar_t*>(LocalAlloc(LMEM_FIXED,path_chars*sizeof(wchar_t)));
+    HANDLE hook_lock=INVALID_HANDLE_VALUE;
+    HMODULE module=nullptr;
+    HHOOK before=nullptr,after=nullptr;
+    using Configure=DWORD(WINAPI*)(const AvAutoWindowConfig*);
+    Configure configure=nullptr;
+    if (!ready || !stop || !changed || !owner || !hook_path || !worker_path) error=ERROR_NOT_ENOUGH_MEMORY;
+    if (!error) {
+        FILETIME created,exited,kernel,user;
+        if (control->config.size!=sizeof(AvAutoWindowConfig)
+            || WaitForSingleObject(owner,0)!=WAIT_TIMEOUT
+            || !GetProcessTimes(owner,&created,&exited,&kernel,&user)
+            || ((static_cast<ULONGLONG>(created.dwHighDateTime)<<32)|created.dwLowDateTime)!=control->config.owner_created)
+            error=ERROR_INVALID_PARAMETER;
+        if (control->thread_id) {
+            const auto thread=OpenThread(THREAD_QUERY_LIMITED_INFORMATION,FALSE,control->thread_id);
+            if (!thread || !control->config.test_pid || GetProcessIdOfThread(thread)!=control->config.test_pid) error=ERROR_INVALID_PARAMETER;
+            if (thread) CloseHandle(thread);
+        } else if (control->config.test_pid) error=ERROR_INVALID_PARAMETER;
+    }
+    if (!error && !validate_hook(hook_argument,hook_path,worker_path,hook_lock,error)) {}
+    if (!error) {
+        module=LoadLibraryExW(hook_path,nullptr,LOAD_WITH_ALTERED_SEARCH_PATH);
+        configure=module?reinterpret_cast<Configure>(GetProcAddress(module,"AvAutoConfigure")):nullptr;
+        const auto a=module?reinterpret_cast<HOOKPROC>(GetProcAddress(module,"AvAutoBefore")):nullptr;
+        const auto b=module?reinterpret_cast<HOOKPROC>(GetProcAddress(module,"AvAutoAfter")):nullptr;
+        if (!configure || !a || !b) error=ERROR_PROC_NOT_FOUND;
+        else {
+            error=configure(&control->config);
+            if (!error) before=SetWindowsHookExW(WH_CALLWNDPROC,a,module,control->thread_id);
+            if (!before && !error) error=GetLastError();
+            if (!error) after=SetWindowsHookExW(WH_CALLWNDPROCRET,b,module,control->thread_id);
+            if (!after && !error) error=GetLastError();
+        }
+    }
+    InterlockedExchange(&control->error,static_cast<LONG>(error));
+    if (ready) SetEvent(ready);
+    if (!error) {
+        const HANDLE waits[]={stop,owner,changed};
+        bool running=true;
+        while (running) {
+            const auto wait=MsgWaitForMultipleObjects(3,waits,FALSE,INFINITE,QS_ALLINPUT);
+            if (wait==WAIT_OBJECT_0+2) configure(&control->config);
+            else if (wait==WAIT_OBJECT_0+3) {
+                MSG message;
+                while (PeekMessageW(&message,nullptr,0,0,PM_REMOVE)) {
+                    if (message.message==WM_QUIT) { running=false; break; }
+                    TranslateMessage(&message); DispatchMessageW(&message);
+                }
+            } else running=false;
+        }
+    }
+    if (configure) { control->config.mode=0; configure(&control->config); }
+    if (after) UnhookWindowsHookEx(after);
+    if (before) UnhookWindowsHookEx(before);
+    if (module) FreeLibrary(module);
+    if (hook_lock!=INVALID_HANDLE_VALUE) CloseHandle(hook_lock);
+    if (hook_path) LocalFree(hook_path);
+    if (worker_path) LocalFree(worker_path);
+    if (owner) CloseHandle(owner);
+    if (changed) CloseHandle(changed);
+    if (stop) CloseHandle(stop);
+    if (ready) CloseHandle(ready);
+    UnmapViewOfFile(control); CloseHandle(mapping);
+    return error;
+}
 }  // namespace
 
 extern "C" void AvWorkerEntry() {
@@ -179,7 +258,9 @@ extern "C" void AvWorkerEntry() {
     // argv[1..5] identity/mode, argv[6] explicit verified hook path. The old
     // six-argument form is rejected so a missing path can never fall back to a
     // fixed DLL name in the worker directory.
-    if (argv && argc == 7) {
+    if (argv && argc==7 && !lstrcmpW(argv[1],L"--watch")) {
+        error=watch(argv[2],argv[3],argv[4],argv[5],argv[6]);
+    } else if (argv && argc == 7) {
         ULONGLONG values[5];
         bool good = true;
         for (int i = 0; i < 5; ++i) good = parse(argv[i + 1], values[i]) && good;
