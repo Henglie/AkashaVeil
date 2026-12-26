@@ -62,6 +62,14 @@ To change the scheme for a window that is already protected, choose the new sche
 
 For replacement content or watermarks, select a window and open **Advanced mode**. Apply the settings, then verify with a real screenshot.
 
+### Mask a taskbar button in captures (development build)
+
+On the standard Windows 11 taskbar (Simplified Chinese or English), select a process and choose **Settings → Choose a taskbar button to mask in captures…**. AkashaVeil looks for an exact match to the executable path. If the taskbar uses an app ID or multiple displays match, choose the correct button and monitor from the menu. Press `Esc` if unsure.
+
+Each process can have one uniquely identifiable, single-window button masked on one monitor per session. The button remains visible and clickable locally. Supported desktop captures show a dark rectangle that follows the button as it moves. It may briefly show through during layout changes. Test before sharing. Grouped or pinned-only buttons, third-party taskbars and auto-hide may be unsupported. Previews, flyouts and tray icons remain outside the mask.
+
+To protect the window too, click **Protect selected** separately. To remove just the mask, select the process and choose **Settings → Show selected taskbar buttons in captures again**. **Restore selected** clears both protections. Exiting AkashaVeil removes all button masks.
+
 ## Screenshots
 
 <p align="center"><img src="docs/images/main-dark.png" alt="Main window" width="92%" /></p>

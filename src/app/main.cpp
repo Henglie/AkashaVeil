@@ -23,6 +23,7 @@
 #include "platform/windows/payload.h"
 #include "platform/windows/proxy_source.h"
 #include "platform/windows/taskbar.h"
+#include "platform/windows/taskbar_masks.h"
 #include "platform/windows/self_privacy.h"
 #include "platform/windows/tray.h"
 #include "platform/windows/watermark_session.h"
@@ -87,7 +88,7 @@ enum Id {
     settings = 300, tabs, action_group, profile_group, exclude_all, restore_all, preferences, show_window,
     effects, selection_summary, batch_group, clear_filter, watermark_files,
     rules_dialog, target_taskbar_hide, target_taskbar_show, pick_window,
-    mode_group, mode_transparent, mode_black, help = 400
+    mode_group, mode_transparent, mode_black, taskbar_mask_pick = 330, taskbar_mask_clear, help = 400
 };
 constexpr int protection_checks[] = {mode_transparent, mode_black, auto_new_windows, screen_shield_check};
 struct Result {
@@ -143,6 +144,7 @@ struct App {
     av::AutoWindowGuard auto_guard;
     av::Tray tray;
     av::TaskbarLedger taskbar;
+    av::TaskbarMasks taskbar_masks;
     av::SelfPrivacy privacy;
     av::CaptureShield capture_shield;
     std::wstring shield_status;
@@ -750,6 +752,53 @@ struct App {
         const UINT id=TrackPopupMenuEx(menu,TPM_RETURNCMD|TPM_RIGHTBUTTON|(rtl?TPM_LAYOUTRTL:0),point.x,point.y,hwnd,nullptr);
         DestroyMenu(menu); PostMessageW(hwnd,WM_NULL,0,0); if (id) command(static_cast<int>(id));
     }
+    void pick_taskbar_button() {
+        const auto targets = selected();
+        if (targets.empty() || std::any_of(targets.begin(), targets.end(), [&](const av::Window& w) {
+            return w.pid != targets.front().pid || w.process_created != targets.front().process_created;
+        })) { message(av::text_key(L"taskbar.mask.single", language)); return; }
+
+        if (!SetTimer(hwnd, 11, 100, nullptr) || !taskbar_masks.pick(targets.front())) {
+            if (taskbar_masks.idle()) KillTimer(hwnd, 11);
+            message(av::text_key(L"taskbar.mask.unavailable", language));
+            return;
+        }
+        message(tr(Text::busy));
+    }
+    void choose_taskbar_button() {
+        const auto labels = taskbar_masks.choices();
+        HMENU menu = CreatePopupMenu();
+        if (!menu || labels.empty() || GetForegroundWindow() != hwnd) {
+            if (menu) DestroyMenu(menu);
+            taskbar_masks.cancel_pick();
+            message(av::text_key(L"taskbar.mask.unavailable", language));
+            return;
+        }
+        AppendMenuW(menu, MF_STRING | MF_GRAYED, 0, av::text_key(L"taskbar.mask.hint", language));
+        AppendMenuW(menu, MF_SEPARATOR, 0, nullptr);
+        for (std::size_t i = 0; i < labels.size(); ++i) AppendMenuW(menu, MF_STRING, i + 1, labels[i].c_str());
+        RECT button{};
+        GetWindowRect(GetDlgItem(hwnd,settings), &button);
+        const UINT flags = TPM_RETURNCMD | TPM_BOTTOMALIGN | (rtl ? TPM_LAYOUTRTL | TPM_LEFTALIGN : TPM_RIGHTALIGN);
+        const int choice = TrackPopupMenuEx(menu, flags, rtl ? button.left : button.right, button.top, hwnd, nullptr);
+        DestroyMenu(menu);
+        if (choice > 0) taskbar_masks.choose(static_cast<std::size_t>(choice - 1));
+        else {
+            taskbar_masks.cancel_pick();
+            message(av::text_key(L"pick.cancelled", language));
+        }
+    }
+    void poll_taskbar_masks() {
+        using Notice = av::TaskbarMasks::Notice;
+        switch (taskbar_masks.tick()) {
+        case Notice::choose: choose_taskbar_button(); break;
+        case Notice::active: message(av::text_key(L"taskbar.mask.active", language)); break;
+        case Notice::unavailable: message(av::text_key(L"taskbar.mask.unavailable", language)); break;
+        case Notice::lost: message(av::text_key(L"taskbar.mask.lost", language)); break;
+        case Notice::none: break;
+        }
+        if (taskbar_masks.idle()) KillTimer(hwnd, 11);
+    }
     void show_settings() {
         const HMENU menu = CreatePopupMenu(), themes = CreatePopupMenu(), languages = CreatePopupMenu();
         menu_label_count = 0;
@@ -763,7 +812,14 @@ struct App {
             auto& label = menu_labels[menu_label_count++]; label = {text, false, checked};
             AppendMenuW(parent, flags, id, dark ? reinterpret_cast<LPCWSTR>(&label) : label.text);
         };
-        item(menu,preferences,Text::preferences); item(menu,help,Text::help_menu); named(menu,watermark_files,av::text_key(L"watermark.files.entry",language)); item(menu,rules_dialog,Text::rules); item(menu,target_taskbar_hide,Text::target_taskbar_hide); item(menu,target_taskbar_show,Text::target_taskbar_show); AppendMenuW(menu,MF_SEPARATOR,0,nullptr);
+        item(menu,preferences,Text::preferences); item(menu,help,Text::help_menu);
+        named(menu,watermark_files,av::text_key(L"watermark.files.entry",language));
+        item(menu,rules_dialog,Text::rules);
+        item(menu,target_taskbar_hide,Text::target_taskbar_hide);
+        item(menu,target_taskbar_show,Text::target_taskbar_show);
+        named(menu,taskbar_mask_pick,av::text_key(L"taskbar.mask.pick",language));
+        named(menu,taskbar_mask_clear,av::text_key(L"taskbar.mask.clear",language));
+        AppendMenuW(menu,MF_SEPARATOR,0,nullptr);
         item(themes,theme_system,Text::system,profile.theme == av::Theme::system);
         item(themes,theme_light,Text::light,profile.theme == av::Theme::light);
         item(themes,theme_dark,Text::dark,profile.theme == av::Theme::dark);
@@ -1360,7 +1416,7 @@ struct App {
             command(next);
         }
     }
-    void protect(av::Mode mode, bool all = false, av::Effects effects = {}) {
+    void protect(av::Mode mode, bool all = false, av::Effects effects = {}, bool restoring = false) {
         auto targets = selected();
         if (all) {
             targets.clear();
@@ -1372,6 +1428,7 @@ struct App {
             }
         }
         if (targets.empty()) { message(tr(Text::no_selection)); return; }
+        if (restoring) taskbar_masks.clear(targets);
         if (all) stop_all_sessions(); else stop_capture_sessions(targets);
         start([this, targets, mode, effects](Result& r) {
             for (const auto& w : targets) {
@@ -1456,9 +1513,9 @@ struct App {
         case refresh: refresh_list(); break;
         case exclude: protect(preferred_mode()); break;
         case blank: protect(av::Mode::blank); break;
-        case restore: protect(av::Mode::none); break;
+        case restore: protect(av::Mode::none, false, {}, true); break;
         case exclude_all: protect(preferred_mode(),true); break;
-        case restore_all: protect(av::Mode::none,true); break;
+        case restore_all: protect(av::Mode::none, true, {}, true); break;
         case effects: {
             const auto targets=selected(); if (targets.empty()) { message(tr(Text::no_selection)); break; }
             auto effect=profile.effects; auto mode=av::has_effects(effect) ? profile.effect_mode : targets.front().mode;
@@ -1506,6 +1563,14 @@ struct App {
                 if (error) fail(error);
                 else { message(tr(Text::saved)); refresh_list(); }
             }
+            break;
+        }
+        case taskbar_mask_pick: pick_taskbar_button(); break;
+        case taskbar_mask_clear: {
+            const auto targets = selected();
+            if (targets.empty()) { message(tr(Text::no_selection)); break; }
+            taskbar_masks.clear(targets);
+            message(tr(Text::saved));
             break;
         }
         case target_taskbar_hide: case target_taskbar_show: {
@@ -1836,6 +1901,7 @@ LRESULT CALLBACK procedure(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp) {
         if (wp==7) app->timer();
         else if (wp==8) app->poll_sessions();
         else if (wp==10) app->auto_notice();
+        else if (wp==11) app->poll_taskbar_masks();
         return 0;
     case layer_problem: if (wp) app->fail(static_cast<DWORD>(wp)); app->render(); return 0;
     case tray_event:
@@ -1981,6 +2047,7 @@ LRESULT CALLBACK procedure(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp) {
             if (app->tray.active()) ShowWindow(hwnd,SW_HIDE); else app->fail(ERROR_NOT_READY);
             return 0;
         }
+        KillTimer(hwnd,11); app->taskbar_masks.reset();
         KillTimer(hwnd,7); KillTimer(hwnd,8); KillTimer(hwnd,10); app->auto_guard.stop(); app->capture_shield.stop(); app->stop_all_sessions();
         if (app->pick_overlay) { DestroyWindow(app->pick_overlay); app->pick_overlay=nullptr; }
         app->privacy.detach(); app->tray.remove(); app->layers.clear(); app->taskbar.restore_all();
