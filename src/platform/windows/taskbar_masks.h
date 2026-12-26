@@ -6,21 +6,17 @@
 
 namespace av {
 
-// The UI thread owns the presentation windows. Only the shell lookup is asynchronous.
+// The controller owns the selection. Presentation pumps and UIA run off its UI thread.
 class TaskbarMasks {
 public:
-    enum class Notice { none, choose, active, unavailable, lost };
+    enum class Notice { none, active, unavailable, lost };
     TaskbarMasks();
     ~TaskbarMasks();
     TaskbarMasks(const TaskbarMasks&) = delete;
     TaskbarMasks& operator=(const TaskbarMasks&) = delete;
 
-    bool pick(const Window& process);
-    // Ambiguous matches need an explicit menu choice. Indexes refer to
-    // this frozen list, and the chosen ID is rechecked on a fresh snapshot.
-    std::vector<std::wstring> choices() const;
-    void choose(std::size_t index);
-    void cancel_pick();
+    bool request(const std::vector<Window>& targets);
+    bool includes(const Window& target) const;
     void clear(const std::vector<Window>& targets);
     void reset();
     bool idle() const;

@@ -64,11 +64,13 @@ For replacement content or watermarks, select a window and open **Advanced mode*
 
 ### Mask a taskbar button in captures (development build)
 
-On the standard Windows 11 taskbar (Simplified Chinese or English), select a process and choose **Settings → Choose a taskbar button to mask in captures…**. AkashaVeil looks for an exact match to the executable path. If the taskbar uses an app ID or multiple displays match, choose the correct button and monitor from the menu. Press `Esc` if unsure.
+Select a process or window, check **Mask taskbar icon** under **Default protection scheme** on the right, then click **Protect selected**. For an already protected window, the checkbox takes effect immediately. Uncheck it to restore just the icon. **Restore selected** clears both protections. **Protect all** does not enable icon masking.
 
-Each process can have one uniquely identifiable, single-window button masked on one monitor per session. The button remains visible and clickable locally. Supported desktop captures show a dark rectangle that follows the button as it moves. It may briefly show through during layout changes. Test before sharing. Grouped or pinned-only buttons, third-party taskbars and auto-hide may be unsupported. Previews, flyouts and tray icons remain outside the mask.
+In supported desktop screenshots and recordings, the button disappears and neighboring icons shift to fill the gap without leaving a black block. On your screen, the taskbar looks the same and each button keeps its original click area.
 
-To protect the window too, click **Protect selected** separately. To remove just the mask, select the process and choose **Settings → Show selected taskbar buttons in captures again**. **Restore selected** clears both protections. Exiting AkashaVeil removes all button masks.
+This requires the standard horizontal Windows 11 taskbar (Simplified Chinese or English) with enough empty space. Each process can have one single-window button protected on one monitor. AkashaVeil first matches the full executable path or application ID. For custom identifiers, it can also match a unique executable name without its extension or a window title. If it cannot identify a single button, it warns you and leaves window protection unchanged. Exiting AkashaVeil clears icon protection.
+
+Layout changes may briefly expose the button. Grouped or pinned-only buttons, third-party taskbars and auto-hide may be unsupported. Previews, flyouts and tray icons are outside the protected area. Capture support varies by recorder. Test yours before sharing.
 
 ## Screenshots
 

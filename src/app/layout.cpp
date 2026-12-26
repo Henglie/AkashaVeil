@@ -128,7 +128,7 @@ MainLayout compute_main_layout(const MainLayoutSpec& spec) {
     int y = action_top;
     layout.action_bounds.top = action_top;
     cursor.single(id_exclude, y);
-    const int mode_height = scale_dip(54, spec.dpi);
+    const int mode_height = scale_dip(74, spec.dpi);
     layout.mode_group = {side_x + scale_dip(4, spec.dpi), y,
         side_x + layout.side_width - scale_dip(4, spec.dpi), y + mode_height};
     layout.mode_label = {layout.mode_group.left, y,
@@ -140,6 +140,8 @@ MainLayout compute_main_layout(const MainLayoutSpec& spec) {
         layout.mode_group.right - scale_dip(8, spec.dpi), y + radio_first + radio_row};
     layout.mode_black = {layout.mode_group.left + scale_dip(8, spec.dpi), y + radio_first + radio_row,
         layout.mode_group.right - scale_dip(8, spec.dpi), y + radio_first + 2 * radio_row};
+    cursor.add(taskbar_icon_id, layout.mode_black.left, layout.mode_black.bottom + scale_dip(4, spec.dpi),
+               layout.mode_black.width(), scale_dip(18, spec.dpi));
     y += mode_height + layout.gap;
     cursor.single(id_effects, y);
     cursor.single(id_restore, y);
